@@ -1,0 +1,7 @@
+qnx-target/build/
+node_modules/
+.next/
+__pycache__/
+.venv/
+.env
+*.db
