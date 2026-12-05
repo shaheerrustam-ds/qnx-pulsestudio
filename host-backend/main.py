@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, Literal
 
 from dotenv import load_dotenv
@@ -9,7 +11,7 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parent / ".env", override=True)
 
 from ai_diagnostician import diagnose_qnx_state  # noqa: E402
 from db import clear_snapshots, init_db, insert_snapshot, list_snapshots  # noqa: E402
@@ -54,6 +56,8 @@ app.add_middleware(
 
 class CommandRequest(BaseModel):
     command: Literal["NORMAL", "CHAOS", "FIX", "RESET"]
+    settle_reset: bool = False
+    settle_seconds: float = Field(default=1.0, ge=0.0, le=5.0)
 
 
 class SnapshotRequest(BaseModel):
@@ -87,6 +91,9 @@ async def get_latest_telemetry() -> dict[str, Any]:
 async def post_command(body: CommandRequest) -> dict[str, Any]:
     try:
         await bridge.send_command(body.command)
+        if body.command == "FIX" and body.settle_reset:
+            await asyncio.sleep(body.settle_seconds)
+            await bridge.send_command("RESET")
     except ConnectionError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
@@ -95,6 +102,7 @@ async def post_command(body: CommandRequest) -> dict[str, Any]:
     return {
         "status": "sent",
         "command": body.command,
+        "settle_reset": bool(body.command == "FIX" and body.settle_reset),
         "qnx_connected": bridge.connected,
     }
 

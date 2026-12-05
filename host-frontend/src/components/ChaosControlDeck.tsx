@@ -31,26 +31,27 @@ interface ChaosControlDeckProps {
 }
 
 function renderDiffLines(diff: string) {
-  return diff.split("\n").map((line, i) => {
-    let lineClass = "text-slate-300";
-    if (line.startsWith("+") && !line.startsWith("+++")) {
-      lineClass = "bg-emerald-500/15 text-emerald-300";
-    } else if (line.startsWith("-") && !line.startsWith("---")) {
-      lineClass = "bg-rose-500/15 text-rose-300";
-    } else if (line.startsWith("@@")) {
-      lineClass = "bg-cyan-500/10 text-cyan-300";
-    } else if (line.startsWith("---") || line.startsWith("+++")) {
-      lineClass = "text-slate-400 font-semibold";
-    }
-    return (
-      <div
-        key={i}
-        className={`px-2 py-0.5 whitespace-pre-wrap break-all ${lineClass}`}
-      >
-        {line || " "}
-      </div>
-    );
-  });
+  return (
+    <pre className="m-0 whitespace-pre font-mono text-[11px] leading-snug">
+      {diff.split("\n").map((line, i) => {
+        let lineClass = "text-slate-300";
+        if (line.startsWith("+") && !line.startsWith("+++")) {
+          lineClass = "bg-emerald-500/15 text-emerald-300";
+        } else if (line.startsWith("-") && !line.startsWith("---")) {
+          lineClass = "bg-rose-500/15 text-rose-300";
+        } else if (line.startsWith("@@")) {
+          lineClass = "bg-cyan-500/10 text-cyan-300";
+        } else if (line.startsWith("---") || line.startsWith("+++")) {
+          lineClass = "text-slate-400 font-semibold";
+        }
+        return (
+          <span key={i} className={`block px-2 py-0.5 ${lineClass}`}>
+            {line || " "}
+          </span>
+        );
+      })}
+    </pre>
+  );
 }
 
 export function ChaosControlDeck({
@@ -159,11 +160,11 @@ export function ChaosControlDeck({
             <span>Inject Priority Inversion</span>
           </button>
 
-          {/* Apply QNX Fix (PRIO_INHERIT) */}
+          {/* Apply QNX Fix (PRIO_INHERIT) — drains 1.0s then resets counters */}
           <button
             type="button"
-            disabled={!qnxConnected || commandBusy}
-            onClick={() => onSendCommand("FIX")}
+            disabled={!qnxConnected || commandBusy || verifyingFix}
+            onClick={() => onDeployRecommendedFix()}
             className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer ${
               mode === "FIX"
                 ? "border-emerald-400 bg-emerald-600/25 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.35)] ring-1 ring-emerald-400/50"
@@ -309,7 +310,7 @@ export function ChaosControlDeck({
                   </span>
                 </button>
                 {showHealthyDiff && (
-                  <div className="mt-1.5 max-h-40 overflow-y-auto overflow-x-hidden rounded-md border border-[#1e293b] bg-[#050811] py-1.5 font-mono text-[11px] leading-snug">
+                  <div className="mt-1.5 max-h-40 overflow-auto rounded-md border border-[#1e293b] bg-[#050811] py-1.5">
                     {renderDiffLines(diagnosis.c_patch_diff)}
                   </div>
                 )}
@@ -322,7 +323,7 @@ export function ChaosControlDeck({
                     PTHREAD_PRIO_INHERIT
                   </span>
                 </div>
-                <div className="max-h-40 overflow-y-auto overflow-x-hidden rounded-md border border-[#1e293b] bg-[#050811] py-1.5 font-mono text-[11px] leading-snug">
+                <div className="max-h-40 overflow-auto rounded-md border border-[#1e293b] bg-[#050811] py-1.5">
                   {renderDiffLines(diagnosis.c_patch_diff)}
                 </div>
               </div>

@@ -1,14 +1,17 @@
 "use client";
 
 import React from "react";
-import { BookmarkPlus, Trash2, BarChart3, ArrowDownRight } from "lucide-react";
-import type { BenchmarkSnapshot, PulseMode } from "@/types/telemetry";
+import { BookmarkPlus, Trash2, BarChart3, ArrowDownRight, Download } from "lucide-react";
+import type { BenchmarkSnapshot, DiagnosisResult, PulseMode } from "@/types/telemetry";
 
 interface BenchmarkLedgerProps {
   benchmarks: BenchmarkSnapshot[];
   mode: PulseMode;
   qnxConnected: boolean;
   saving: boolean;
+  cyclesPerSec: number;
+  kernelBoostsDetected: number;
+  diagnosis: DiagnosisResult | null;
   onSaveSnapshot: () => Promise<void>;
   onClearBenchmarks: () => Promise<void>;
 }
@@ -35,6 +38,9 @@ export function BenchmarkLedger({
   mode,
   qnxConnected,
   saving,
+  cyclesPerSec,
+  kernelBoostsDetected,
+  diagnosis,
   onSaveSnapshot,
   onClearBenchmarks,
 }: BenchmarkLedgerProps) {
@@ -45,6 +51,114 @@ export function BenchmarkLedger({
   if (latestChaos && latestFix && latestChaos.p99_us > 0) {
     reductionPct = ((latestChaos.p99_us - latestFix.p99_us) / latestChaos.p99_us) * 100;
   }
+
+  const handleExportAuditReport = () => {
+    const nowIso = new Date().toISOString();
+    const ghz = cyclesPerSec > 0 ? `${(cyclesPerSec / 1e9).toFixed(2)} GHz (${cyclesPerSec.toLocaleString("en-US")} Hz)` : "Unknown";
+
+    const lines: string[] = [
+      "# QNX PulseStudio — Real-Time Determinism Audit Report",
+      "",
+      `- **Generated (UTC):** ${nowIso}`,
+      `- **Target OS:** QNX SDP 8.0 (Neutrino RTOS, x86_64)`,
+      `- **Hardware Clock (\`ClockCycles\`):** ${ghz}`,
+      `- **Active Mode:** \`${mode}\``,
+      `- **Kernel Priority Inheritance Boosts Verified (\`P10 -> P60\`):** ${kernelBoostsDetected}`,
+      "",
+      "## Before vs. After Benchmark Ledger",
+      "",
+    ];
+
+    const fixCompliant =
+      latestFix !== undefined &&
+      latestFix.p99_us <= 2500 &&
+      latestFix.deadline_misses === 0;
+
+    if (reductionPct !== null && latestChaos && latestFix) {
+      lines.push(
+        `> **Measured Delta:** QNX Priority Inheritance (\`PTHREAD_PRIO_INHERIT\`) reduced P99 latency by **${reductionPct.toFixed(1)}%** (${fmtUs(latestChaos.p99_us)} µs → ${fmtUs(latestFix.p99_us)} µs).`,
+        ""
+      );
+    }
+
+    if (latestFix) {
+      if (fixCompliant) {
+        lines.push(
+          `> **Hard-Deadline Verdict (2,500 µs):** **PASS** — Saved \`FIX\` snapshot achieved P99 = **${fmtUs(latestFix.p99_us)} µs** with **0 deadline misses**.`,
+          ""
+        );
+      } else {
+        lines.push(
+          `> **Hard-Deadline Verdict (2,500 µs):** **WARNING / NON-COMPLIANT** — Saved \`FIX\` snapshot recorded P99 = **${fmtUs(latestFix.p99_us)} µs** and **${latestFix.deadline_misses} deadline miss(es)** (> 2,500 µs). Re-capture \`FIX\` after the 1.0s settle + \`RESET\` window to verify clean post-remediation metrics.`,
+          ""
+        );
+      }
+    }
+
+    if (benchmarks.length === 0) {
+      lines.push("_No benchmark snapshots recorded yet._", "");
+    } else {
+      lines.push(
+        "| Label | Mode | Avg (µs) | P99 (µs) | Max (µs) | Deadline Misses (>2500 µs) | IPC Msgs | Captured At |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |"
+      );
+      for (const row of benchmarks) {
+        lines.push(
+          `| ${row.label} | ${row.mode} | ${row.avg_us.toFixed(2)} | ${row.p99_us.toFixed(2)} | ${row.max_us.toFixed(2)} | ${row.deadline_misses} | ${row.ipc_msgs_total} | ${row.created_at} |`
+        );
+      }
+      lines.push("");
+    }
+
+    lines.push("## AI Root-Cause Diagnosis", "");
+    if (diagnosis) {
+      const hasDiscrepancy =
+        latestFix !== undefined &&
+        latestFix.p99_us > 2500 &&
+        diagnosis.severity === "HEALTHY";
+
+      lines.push(
+        `- **Analyzer Source:** \`${diagnosis.source}\``,
+        `- **Severity:** \`${hasDiscrepancy ? "WARNING (Snapshot P99 > 2500 µs)" : diagnosis.severity}\``,
+        `- **QNX Mechanism:** ${diagnosis.qnx_mechanism}`,
+        `- **Recommended Action:** \`${diagnosis.recommended_command}\``,
+        ""
+      );
+
+      if (hasDiscrepancy && latestFix) {
+        lines.push(
+          `> **Audit Note:** The live AI check ran after latency recovered, but the saved \`FIX\` snapshot in the table above recorded P99 = ${fmtUs(latestFix.p99_us)} µs (> 2,500 µs). Capture a fresh \`FIX\` snapshot after settling to record a fully compliant audit run.`,
+          ""
+        );
+      }
+
+      lines.push(
+        "### Engineering Summary",
+        diagnosis.summary,
+        "",
+        "### Microkernel Root Cause",
+        diagnosis.root_cause,
+        "",
+        "### Suggested C Remediation Patch",
+        "```diff",
+        diagnosis.c_patch_diff,
+        "```",
+        ""
+      );
+    } else {
+      lines.push("_No AI Root-Cause Diagnosis executed in this session._", "");
+    }
+
+    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "qnx-pulsestudio-audit.md";
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="flex flex-col rounded-xl border border-[#1e293b] bg-[#0f172a] p-4">
@@ -64,7 +178,7 @@ export function BenchmarkLedger({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             disabled={!qnxConnected || saving}
@@ -73,6 +187,17 @@ export function BenchmarkLedger({
           >
             <BookmarkPlus className="h-3.5 w-3.5" />
             <span>{saving ? "Saving..." : `Save ${mode} Snapshot`}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={benchmarks.length === 0 && diagnosis === null}
+            onClick={handleExportAuditReport}
+            title="Download Markdown Audit Report (qnx-pulsestudio-audit.md)"
+            className="flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 text-xs font-semibold text-cyan-300 transition-all hover:border-cyan-400 hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export Report</span>
           </button>
 
           <button

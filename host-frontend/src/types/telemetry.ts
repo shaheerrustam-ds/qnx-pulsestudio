@@ -12,6 +12,14 @@ export interface QnxThreadInfo {
   state: string;
 }
 
+export interface ExternalProbe {
+  name: string;
+  last_us: number;
+  max_us: number;
+  count: number;
+  last_seen_ms: number;
+}
+
 export interface TelemetryFrame {
   timestamp_ms: number;
   mode: PulseMode;
@@ -22,7 +30,9 @@ export interface TelemetryFrame {
   max_us: number;
   deadline_misses: number;
   ipc_msgs_total: number;
+  kernel_boosts_detected?: number;
   threads: QnxThreadInfo[];
+  external_probes?: ExternalProbe[];
   determinism_score: number;
   qnx_connected: boolean;
 }
@@ -50,7 +60,7 @@ export interface BenchmarksListResponse {
 }
 
 export interface DiagnosisResult {
-  source: "gemini-2.5-flash" | "deterministic-rules-fallback";
+  source: string;
   severity: "HEALTHY" | "WARNING" | "CRITICAL";
   summary: string;
   root_cause: string;

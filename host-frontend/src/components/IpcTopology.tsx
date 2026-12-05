@@ -1,13 +1,15 @@
 "use client";
 
 import React from "react";
-import { Cpu, Lock, ShieldAlert, ShieldCheck, Layers } from "lucide-react";
-import type { PulseMode, QnxThreadInfo } from "@/types/telemetry";
+import { Cpu, Lock, ShieldAlert, ShieldCheck, Layers, Radio } from "lucide-react";
+import type { ExternalProbe, PulseMode, QnxThreadInfo } from "@/types/telemetry";
 
 interface IpcTopologyProps {
   threads: QnxThreadInfo[];
   mode: PulseMode;
   qnxConnected: boolean;
+  kernelBoostsDetected: number;
+  externalProbes: ExternalProbe[];
 }
 
 function findThread(threads: QnxThreadInfo[], key: string): QnxThreadInfo | undefined {
@@ -31,7 +33,13 @@ function stateBadgeColor(state: string): string {
   }
 }
 
-export function IpcTopology({ threads, mode, qnxConnected }: IpcTopologyProps) {
+export function IpcTopology({
+  threads,
+  mode,
+  qnxConnected,
+  kernelBoostsDetected,
+  externalProbes,
+}: IpcTopologyProps) {
   const tIpc = findThread(threads, "ipc_actuator");
   const tBrake = findThread(threads, "brake_control");
   const tSensor = findThread(threads, "sensor_fusion");
@@ -188,7 +196,7 @@ export function IpcTopology({ threads, mode, qnxConnected }: IpcTopologyProps) {
             {/* Shared Mutex Bus Bar */}
             <div className="my-2.5 flex items-center justify-center">
               <div
-                className={`flex w-full items-center justify-between rounded-lg border px-3 py-1.5 font-mono text-[11px] transition-all ${
+                className={`flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 font-mono text-[11px] transition-all ${
                   isChaos
                     ? "border-rose-500/60 bg-rose-500/15 text-rose-200"
                     : isFix
@@ -197,16 +205,20 @@ export function IpcTopology({ threads, mode, qnxConnected }: IpcTopologyProps) {
                 }`}
               >
                 <div className="flex items-center gap-2">
-                  <Lock className="h-3.5 w-3.5" />
+                  <Lock className="h-3.5 w-3.5 shrink-0" />
                   <span className="font-semibold">shared_bus_mutex</span>
                 </div>
-                <span className="text-[10px]">
-                  {isChaos
-                    ? "PTHREAD_PRIO_NONE — P60 Blocked by P10 → Preempted by P30!"
-                    : isFix
-                    ? "PTHREAD_PRIO_INHERIT — Kernel Boosts Owner P10 → P60"
-                    : "Uncontended (Deterministic Bus)"}
-                </span>
+                {isFix ? (
+                  <span className="rounded border border-emerald-400/50 bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 tabular-nums">
+                    KERNEL BOOSTS VERIFIED: {kernelBoostsDetected.toLocaleString("en-US")} (P10 -&gt; P60)
+                  </span>
+                ) : (
+                  <span className="text-[10px]">
+                    {isChaos
+                      ? "PTHREAD_PRIO_NONE — P60 Blocked by P10 → Preempted by P30!"
+                      : "Uncontended (Deterministic Bus)"}
+                  </span>
+                )}
               </div>
             </div>
 
@@ -282,7 +294,7 @@ export function IpcTopology({ threads, mode, qnxConnected }: IpcTopologyProps) {
                 <div className="mt-1.5 flex items-center justify-between gap-1">
                   <span className="text-[10px] text-slate-400">
                     {isChaos
-                      ? "Holding Mutex (1.2ms) — Starved"
+                      ? "Holding Mutex (0.7ms) — Starved"
                       : isFix
                       ? "Inherits P60 on Contention"
                       : "Idle (Normal Mode)"}
@@ -299,12 +311,12 @@ export function IpcTopology({ threads, mode, qnxConnected }: IpcTopologyProps) {
             </div>
           </div>
 
-          {/* Right 4 cols: QNX Resource Manager (/dev/pulse) + Telemetry Path */}
+          {/* Right 4 cols: QNX Resource Manager (/dev/pulse) + External Probes */}
           <div className="flex flex-col justify-between rounded-lg border border-[#1e293b] bg-[#0f172a]/90 p-3 xl:col-span-4">
             <div>
               <div className="flex items-center justify-between">
                 <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
-                  QNX Resource Manager
+                  QNX Resource Manager (0666 R/W)
                 </span>
                 <span className="font-mono text-[10px] text-slate-500">
                   TID {tResmgr?.tid ?? "—"} • P{tResmgr?.priority ?? 35}
@@ -322,15 +334,53 @@ export function IpcTopology({ threads, mode, qnxConnected }: IpcTopologyProps) {
                   {tResmgr?.state ?? "STATE_RECEIVE"}
                 </span>
               </div>
-              <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
-                Custom QNX <code className="text-slate-300">resmgr_attach()</code>{" "}
-                character device serving live JSON snapshots on{" "}
-                <code className="text-emerald-300">cat /dev/pulse</code>, alongside{" "}
-                <code className="text-cyan-300">/proc/&lt;pid&gt;/as</code> kernel inspection.
-              </p>
+
+              {/* External QNX Probes (/dev/pulse io_write) Strip */}
+              <div className="mt-2.5 rounded-md border border-[#1e293b] bg-[#070b14]/90 p-2">
+                <div className="mb-1.5 flex items-center justify-between font-mono text-[10px]">
+                  <span className="flex items-center gap-1 font-semibold text-cyan-300">
+                    <Radio className="h-3 w-3" />
+                    External QNX Probes (/dev/pulse io_write)
+                  </span>
+                  <span className="text-slate-500 tabular-nums">
+                    {externalProbes.length} active
+                  </span>
+                </div>
+
+                {externalProbes.length === 0 ? (
+                  <div className="rounded border border-dashed border-slate-800 bg-[#050811] px-2 py-1.5 font-mono text-[10px] text-slate-400">
+                    Ready — <span className="text-emerald-300">echo &apos;ecu 180.5&apos; &gt; /dev/pulse</span>
+                  </div>
+                ) : (
+                  <div className="max-h-[116px] space-y-1.5 overflow-y-auto pr-0.5">
+                    {externalProbes.map((p) => (
+                      <div
+                        key={p.name}
+                        className="rounded border border-emerald-500/25 bg-emerald-500/10 px-2 py-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span
+                            className="font-mono font-semibold text-cyan-200 truncate"
+                            title={p.name}
+                          >
+                            {p.name}
+                          </span>
+                          <span className="shrink-0 font-mono text-[10px] text-emerald-300 tabular-nums">
+                            #{p.count}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-between gap-2 font-mono text-[10px] text-slate-400 tabular-nums">
+                          <span>last {p.last_us.toFixed(1)} µs</span>
+                          <span>max {p.max_us.toFixed(1)} µs</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
-            <div className="mt-3 space-y-1.5 border-t border-[#1e293b] pt-2.5 font-mono text-[10px]">
+            <div className="mt-2.5 space-y-1 border-t border-[#1e293b] pt-2 font-mono text-[10px]">
               <div className="flex items-center justify-between text-slate-400">
                 <span>TCP Telemetry Stream</span>
                 <span className="text-cyan-300">0.0.0.0:9090 (5 Hz)</span>
@@ -340,8 +390,8 @@ export function IpcTopology({ threads, mode, qnxConnected }: IpcTopologyProps) {
                 <span className="text-slate-200">DCMD_PROC_TIDSTATUS</span>
               </div>
               <div className="flex items-center justify-between text-slate-400">
-                <span>Cycle Timer Source</span>
-                <span className="text-slate-200">ClockCycles()</span>
+                <span>Universal C SDK</span>
+                <span className="text-emerald-300">pulse_sdk.h (POSIX write)</span>
               </div>
             </div>
           </div>

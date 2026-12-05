@@ -51,9 +51,15 @@ static double                g_total_us = 0.0;
 static uint64_t              g_sample_count = 0;
 static uint64_t              g_deadline_misses = 0;
 static uint64_t              g_ipc_msgs_total = 0;
+static uint64_t              g_kernel_boosts_detected = 0;
 static double                g_latency_window[PULSE_MAX_LATENCY_WINDOW];
 static int                   g_window_idx = 0;
 static int                   g_window_count = 0;
+
+/* External QNX process probes submitted via /dev/pulse io_write */
+static pthread_mutex_t       g_probes_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pulse_external_probe_t g_external_probes[PULSE_MAX_EXTERNAL_PROBES];
+static int                   g_external_probe_count = 0;
 
 /* Resource manager globals */
 static dispatch_t           *g_dpp = NULL;
@@ -123,10 +129,58 @@ static void reset_metrics(void) {
     g_sample_count = 0;
     g_deadline_misses = 0;
     g_ipc_msgs_total = 0;
+    g_kernel_boosts_detected = 0;
     g_window_idx = 0;
     g_window_count = 0;
     memset(g_latency_window, 0, sizeof(g_latency_window));
     pthread_mutex_unlock(&g_stats_mutex);
+}
+
+static void record_external_probe(const char *name, double latency_us) {
+    if (name == NULL || name[0] == '\0' || latency_us < 0.0) {
+        return;
+    }
+
+    uint64_t now_ms = now_epoch_ms();
+    pthread_mutex_lock(&g_probes_mutex);
+
+    int slot = -1;
+    for (int i = 0; i < g_external_probe_count; i++) {
+        if (strcmp(g_external_probes[i].name, name) == 0) {
+            slot = i;
+            break;
+        }
+    }
+
+    if (slot != -1) {
+        g_external_probes[slot].last_us = latency_us;
+        if (latency_us > g_external_probes[slot].max_us) {
+            g_external_probes[slot].max_us = latency_us;
+        }
+        g_external_probes[slot].count++;
+        g_external_probes[slot].last_seen_ms = now_ms;
+    } else {
+        if (g_external_probe_count < PULSE_MAX_EXTERNAL_PROBES) {
+            slot = g_external_probe_count++;
+        } else {
+            /* Evict least recently seen probe */
+            slot = 0;
+            for (int i = 1; i < PULSE_MAX_EXTERNAL_PROBES; i++) {
+                if (g_external_probes[i].last_seen_ms < g_external_probes[slot].last_seen_ms) {
+                    slot = i;
+                }
+            }
+        }
+        memset(&g_external_probes[slot], 0, sizeof(g_external_probes[slot]));
+        snprintf(g_external_probes[slot].name, sizeof(g_external_probes[slot].name),
+                 "%.*s", PULSE_NAME_LEN - 1, name);
+        g_external_probes[slot].last_us = latency_us;
+        g_external_probes[slot].max_us = latency_us;
+        g_external_probes[slot].count = 1;
+        g_external_probes[slot].last_seen_ms = now_ms;
+    }
+
+    pthread_mutex_unlock(&g_probes_mutex);
 }
 
 static int compare_double(const void *a, const void *b) {
@@ -280,6 +334,12 @@ static int inspect_pid_threads(pid_t pid, int is_self, const char *fallback_proc
             } else {
                 snprintf(ti->name, sizeof(ti->name), "tid_%d", (int)st.tid);
             }
+            if (strcmp(ti->name, "telemetry_logger") == 0 &&
+                st.priority > st.real_priority) {
+                pthread_mutex_lock(&g_stats_mutex);
+                g_kernel_boosts_detected++;
+                pthread_mutex_unlock(&g_stats_mutex);
+            }
         } else {
             snprintf(ti->name, sizeof(ti->name), "%.48s:%d", proc_name, (int)st.tid);
         }
@@ -364,6 +424,18 @@ static void collect_telemetry_snapshot(pulse_telemetry_t *snap) {
     }
 
     snap->thread_count = inspect_qnx_threads(snap->threads, PULSE_MAX_THREADS);
+
+    pthread_mutex_lock(&g_stats_mutex);
+    snap->kernel_boosts_detected = g_kernel_boosts_detected;
+    pthread_mutex_unlock(&g_stats_mutex);
+
+    pthread_mutex_lock(&g_probes_mutex);
+    snap->external_probe_count = g_external_probe_count;
+    if (g_external_probe_count > 0) {
+        memcpy(snap->external_probes, g_external_probes,
+               (size_t)g_external_probe_count * sizeof(pulse_external_probe_t));
+    }
+    pthread_mutex_unlock(&g_probes_mutex);
 }
 
 static size_t json_appendf(char *buf, size_t cap, size_t pos, const char *fmt, ...) {
@@ -417,6 +489,7 @@ static size_t build_telemetry_json(char *buf, size_t cap) {
         ",\"max_us\":%.2f"
         ",\"deadline_misses\":%" PRIu64
         ",\"ipc_msgs_total\":%" PRIu64
+        ",\"kernel_boosts_detected\":%" PRIu64
         ",\"threads\":[",
         snap.timestamp_ms,
         pulse_mode_to_str(snap.mode),
@@ -426,7 +499,8 @@ static size_t build_telemetry_json(char *buf, size_t cap) {
         snap.p99_us,
         snap.max_us,
         snap.deadline_misses,
-        snap.ipc_msgs_total
+        snap.ipc_msgs_total,
+        snap.kernel_boosts_detected
     );
 
     for (int i = 0; i < snap.thread_count; i++) {
@@ -438,6 +512,18 @@ static size_t build_telemetry_json(char *buf, size_t cap) {
         pos = json_append_escaped(buf, cap, pos, ti->proc_name);
         pos = json_appendf(buf, cap, pos, ",\"priority\":%d,\"real_priority\":%d,\"state\":\"%s\"}",
                            ti->priority, ti->real_priority, ti->state);
+    }
+
+    pos = json_appendf(buf, cap, pos, "],\"external_probes\":[");
+    for (int i = 0; i < snap.external_probe_count; i++) {
+        const pulse_external_probe_t *pr = &snap.external_probes[i];
+        pos = json_appendf(buf, cap, pos, "%s{\"name\":", (i > 0) ? "," : "");
+        pos = json_append_escaped(buf, cap, pos, pr->name);
+        pos = json_appendf(
+            buf, cap, pos,
+            ",\"last_us\":%.2f,\"max_us\":%.2f,\"count\":%" PRIu64 ",\"last_seen_ms\":%" PRIu64 "}",
+            pr->last_us, pr->max_us, pr->count, pr->last_seen_ms
+        );
     }
 
     pos = json_appendf(buf, cap, pos, "]}\n");
@@ -574,20 +660,43 @@ static void *telemetry_logger_thread(void *arg) {
     pthread_setname_np(pthread_self(), "telemetry_logger");
     pin_thread_cpu0();
 
+    char self_as_path[64];
+    snprintf(self_as_path, sizeof(self_as_path), "/proc/%d/as", (int)getpid());
+    int self_as_fd = open(self_as_path, O_RDONLY);
+    pthread_t my_tid = pthread_self();
+
     while (g_running) {
         pulse_mode_t cur_mode = (pulse_mode_t)g_mode;
         if (cur_mode == PULSE_MODE_CHAOS || cur_mode == PULSE_MODE_FIX) {
             pthread_mutex_t *bus_mutex = get_active_bus_mutex(cur_mode);
             if (pthread_mutex_lock(bus_mutex) == 0) {
                 busy_spin_us(PULSE_LOGGER_HOLD_US);
+
+                /* Verify live QNX kernel Priority Inheritance boost (P10 -> P60) via /proc */
+                if (self_as_fd != -1) {
+                    procfs_status st;
+                    memset(&st, 0, sizeof(st));
+                    st.tid = my_tid;
+                    if (devctl(self_as_fd, DCMD_PROC_TIDSTATUS, &st, sizeof(st), NULL) == EOK &&
+                        st.priority > st.real_priority) {
+                        pthread_mutex_lock(&g_stats_mutex);
+                        g_kernel_boosts_detected++;
+                        pthread_mutex_unlock(&g_stats_mutex);
+                    }
+                }
+
                 pthread_mutex_unlock(bus_mutex);
             }
-            sleep_us(PULSE_LOGGER_SLEEP_US);
+            /* Yield briefly so peer Prio-10 threads stay responsive while keeping lock overlap tight */
+            sched_yield();
         } else {
             sleep_ms(PULSE_BRAKE_PERIOD_MS);
         }
     }
 
+    if (self_as_fd != -1) {
+        close(self_as_fd);
+    }
     return NULL;
 }
 
@@ -630,6 +739,47 @@ static int pulse_io_read(resmgr_context_t *ctp, io_read_t *msg, RESMGR_OCB_T *oc
     return _RESMGR_NPARTS(1);
 }
 
+static int pulse_io_write(resmgr_context_t *ctp, io_write_t *msg, RESMGR_OCB_T *ocb) {
+    int status = iofunc_write_verify(ctp, msg, ocb, NULL);
+    if (status != EOK) {
+        return status;
+    }
+
+    if ((msg->i.xtype & _IO_XTYPE_MASK) != _IO_XTYPE_NONE) {
+        return ENOSYS;
+    }
+
+    size_t nbytes = (size_t)_IO_WRITE_GET_NBYTES(msg);
+    if (nbytes == 0) {
+        _IO_SET_WRITE_NBYTES(ctp, 0);
+        return _RESMGR_NPARTS(0);
+    }
+
+    char buf[512];
+    size_t copy_len = (nbytes < (sizeof(buf) - 1U)) ? nbytes : (sizeof(buf) - 1U);
+    ssize_t got = resmgr_msgget(ctp, buf, copy_len, sizeof(msg->i));
+    if (got < 0) {
+        return errno;
+    }
+    buf[(size_t)got] = '\0';
+
+    /* Parse one or more lines of "<component_name> <latency_us>\n" */
+    char *saveptr = NULL;
+    char *line = strtok_r(buf, "\r\n", &saveptr);
+    while (line != NULL) {
+        char probe_name[PULSE_NAME_LEN];
+        double latency_us = 0.0;
+        if (sscanf(line, "%63s %lf", probe_name, &latency_us) == 2 && latency_us >= 0.0) {
+            record_external_probe(probe_name, latency_us);
+        }
+        line = strtok_r(NULL, "\r\n", &saveptr);
+    }
+
+    _IO_SET_WRITE_NBYTES(ctp, (long)nbytes);
+    ocb->attr->flags |= (IOFUNC_ATTR_MTIME | IOFUNC_ATTR_CTIME);
+    return _RESMGR_NPARTS(0);
+}
+
 static void *resmgr_thread(void *arg) {
     (void)arg;
     pthread_setname_np(pthread_self(), "resmgr_dev_pulse");
@@ -654,8 +804,10 @@ static void *resmgr_thread(void *arg) {
                      _RESMGR_IO_NFUNCS, &io_funcs);
     io_funcs.read = pulse_io_read;
     io_funcs.read64 = pulse_io_read;
+    io_funcs.write = pulse_io_write;
+    io_funcs.write64 = pulse_io_write;
 
-    iofunc_attr_init(&io_attr, S_IFCHR | 0444, NULL, NULL);
+    iofunc_attr_init(&io_attr, S_IFCHR | 0666, NULL, NULL);
 
     g_resmgr_id = resmgr_attach(g_dpp, &resmgr_attr, PULSE_DEV_PATH,
                                 _FTYPE_ANY, 0, &connect_funcs, &io_funcs, &io_attr);

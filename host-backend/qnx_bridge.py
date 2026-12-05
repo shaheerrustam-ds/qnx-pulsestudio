@@ -185,6 +185,8 @@ class QNXBridge:
             "p99_us": p99_us,
             "max_us": max_us,
             "deadline_misses": deadline_misses,
+            "kernel_boosts_detected": int(payload.get("kernel_boosts_detected", 0)),
+            "external_probes": list(payload.get("external_probes") or []),
             "determinism_score": compute_determinism_score(
                 recent_p99_us=recent_p99_us,
                 recent_misses=recent_misses,
@@ -232,7 +234,9 @@ class QNXBridge:
                 "max_us": 0.0,
                 "deadline_misses": 0,
                 "ipc_msgs_total": 0,
+                "kernel_boosts_detected": 0,
                 "threads": [],
+                "external_probes": [],
                 "determinism_score": 100,
                 "qnx_connected": self.connected,
             }

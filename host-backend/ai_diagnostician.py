@@ -7,7 +7,13 @@ import os
 from pathlib import Path
 from typing import Any, Literal
 
+from dotenv import load_dotenv
 from pydantic import BaseModel, Field
+
+ENV_PATH = Path(__file__).resolve().parent / ".env"
+load_dotenv(ENV_PATH, override=True)
+
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 logger = logging.getLogger("ai_diagnostician")
 
@@ -31,7 +37,7 @@ DEFAULT_C_PATCH_DIFF = """--- a/qnx-target/src/qnx_pulse_daemon.c
 
 
 class DiagnosisResponse(BaseModel):
-    source: Literal["gemini-2.5-flash", "deterministic-rules-fallback"]
+    source: str
     severity: Literal["HEALTHY", "WARNING", "CRITICAL"]
     summary: str = Field(description="Crisp 2-sentence engineering diagnosis")
     root_cause: str = Field(
@@ -152,7 +158,7 @@ def _deterministic_fallback(telemetry: dict[str, Any] | None) -> dict[str, Any]:
                 "Immediate remediation via QNX Priority Inheritance (PTHREAD_PRIO_INHERIT) is required."
             ),
             root_cause=(
-                f"On CPU 0, {logger_desc} acquires g_bus_mutex_none (configured with PTHREAD_PRIO_NONE) for 1.2 ms, "
+                f"On CPU 0, {logger_desc} acquires g_bus_mutex_none (configured with PTHREAD_PRIO_NONE) for 0.7 ms, "
                 f"then gets preempted by medium-priority {sensor_desc} burning 20 ms of CPU. "
                 f"When critical {brake_desc} blocks in STATE_MUTEX before calling MsgSend() to {ipc_desc}, "
                 "the QNX Neutrino scheduler cannot boost the Prio-10 mutex owner, starving the Prio-60 ADAS brake loop."
@@ -212,11 +218,13 @@ def _deterministic_fallback(telemetry: dict[str, Any] | None) -> dict[str, Any]:
     ).model_dump()
 
 
-def _call_gemini_sync(api_key: str, telemetry: dict[str, Any], c_excerpt: str) -> dict[str, Any]:
-    from google import genai
-    from google.genai import types
-
-    client = genai.Client(api_key=api_key)
+def _call_gemini_sync(
+    api_key: str,
+    model_name: str,
+    telemetry: dict[str, Any],
+    c_excerpt: str,
+) -> dict[str, Any]:
+    import requests
 
     compact_telemetry = {
         "mode": telemetry.get("mode"),
@@ -227,6 +235,7 @@ def _call_gemini_sync(api_key: str, telemetry: dict[str, Any], c_excerpt: str) -
         "max_us": telemetry.get("max_us"),
         "deadline_misses": telemetry.get("deadline_misses"),
         "ipc_msgs_total": telemetry.get("ipc_msgs_total"),
+        "kernel_boosts_detected": telemetry.get("kernel_boosts_detected", 0),
         "determinism_score": telemetry.get("determinism_score"),
         "threads": (telemetry.get("threads") or [])[:16],
     }
@@ -246,20 +255,63 @@ def _call_gemini_sync(api_key: str, telemetry: dict[str, Any], c_excerpt: str) -
         f"RELEVANT C SOURCE (qnx-target/src/qnx_pulse_daemon.c):\n```c\n{c_excerpt}\n```"
     )
 
-    response = client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=_GeminiDiagnosisSchema,
-            temperature=0.2,
-        ),
-    )
+    clean_model = model_name.removeprefix("models/")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.2,
+            "responseMimeType": "application/json",
+            "responseSchema": {
+                "type": "OBJECT",
+                "properties": {
+                    "severity": {
+                        "type": "STRING",
+                        "enum": ["HEALTHY", "WARNING", "CRITICAL"],
+                    },
+                    "summary": {"type": "STRING"},
+                    "root_cause": {"type": "STRING"},
+                    "qnx_mechanism": {"type": "STRING"},
+                    "recommended_command": {
+                        "type": "STRING",
+                        "enum": ["FIX", "NORMAL", "NONE"],
+                    },
+                    "c_patch_diff": {"type": "STRING"},
+                },
+                "required": [
+                    "severity",
+                    "summary",
+                    "root_cause",
+                    "qnx_mechanism",
+                    "recommended_command",
+                    "c_patch_diff",
+                ],
+            },
+        },
+    }
 
-    raw_text = response.text or ""
+    resp = requests.post(
+        url,
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
+        json=payload,
+        timeout=20,
+    )
+    if not resp.ok:
+        raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+
+    body = resp.json()
+    candidates = body.get("candidates") or []
+    parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+    raw_text = "".join(str(p.get("text", "")) for p in parts).strip()
+    if not raw_text:
+        raise ValueError("Empty response text from Gemini API")
+
     parsed = _GeminiDiagnosisSchema.model_validate_json(raw_text)
     result = DiagnosisResponse(
-        source="gemini-2.5-flash",
+        source=clean_model,
         severity=parsed.severity,
         summary=parsed.summary,
         root_cause=parsed.root_cause,
@@ -271,14 +323,18 @@ def _call_gemini_sync(api_key: str, telemetry: dict[str, Any], c_excerpt: str) -
 
 
 async def diagnose_qnx_state(telemetry: dict[str, Any] | None) -> dict[str, Any]:
-    """Run Gemini 2.5 Flash root-cause diagnosis, falling back cleanly to deterministic rules."""
+    """Run Gemini root-cause diagnosis, falling back cleanly to deterministic rules."""
+    load_dotenv(ENV_PATH, override=True)
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    model_name = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+
     if not api_key or not telemetry:
         return _deterministic_fallback(telemetry)
 
     c_excerpt = _extract_relevant_c_excerpt()
     try:
-        return await asyncio.to_thread(_call_gemini_sync, api_key, telemetry, c_excerpt)
+        return await asyncio.to_thread(_call_gemini_sync, api_key, model_name, telemetry, c_excerpt)
     except Exception as exc:
+        print(f"[AI-COPILOT] Gemini call failed: {type(exc).__name__}: {exc}", flush=True)
         logger.warning("Gemini diagnosis failed (%s); falling back to deterministic rules.", exc)
         return _deterministic_fallback(telemetry)

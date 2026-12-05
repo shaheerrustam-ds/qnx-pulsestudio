@@ -199,11 +199,30 @@ export default function MissionControlDashboard() {
   }, []);
 
   const handleDeployRecommendedFix = useCallback(async () => {
-    await handleSendCommand("FIX");
-    await new Promise((resolve) => setTimeout(resolve, 180));
-    await handleSendCommand("RESET");
-    setStatusMessage("Deployed QNX PTHREAD_PRIO_INHERIT Fix + Reset Counters");
-  }, [handleSendCommand]);
+    setCommandBusy(true);
+    setStatusMessage("Sending FIX — settling 1.0s to drain in-flight lock before RESET...");
+    try {
+      const res = await fetch(`${API_BASE}/api/command`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          command: "FIX",
+          settle_reset: true,
+          settle_seconds: 1.0,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "FIX command failed" }));
+        setStatusMessage(`Error: ${err.detail ?? res.statusText}`);
+        return;
+      }
+      setStatusMessage("Deployed QNX PTHREAD_PRIO_INHERIT Fix (1.0s settle + RESET)");
+    } catch {
+      setStatusMessage("Backend unreachable at http://127.0.0.1:8000");
+    } finally {
+      setCommandBusy(false);
+    }
+  }, []);
 
   const handleSaveSnapshot = useCallback(async () => {
     const activeMode: PulseMode = latest?.mode ?? "NORMAL";
@@ -245,7 +264,9 @@ export default function MissionControlDashboard() {
   const maxUs = latest?.max_us ?? 0;
   const deadlineMisses = latest?.deadline_misses ?? 0;
   const ipcMsgsTotal = latest?.ipc_msgs_total ?? 0;
+  const kernelBoostsDetected = latest?.kernel_boosts_detected ?? 0;
   const threads = latest?.threads ?? [];
+  const externalProbes = latest?.external_probes ?? [];
 
   return (
     <div className="min-h-screen bg-[#070b14] text-slate-200">
@@ -278,6 +299,8 @@ export default function MissionControlDashboard() {
               threads={threads}
               mode={mode}
               qnxConnected={qnxConnected}
+              kernelBoostsDetected={kernelBoostsDetected}
+              externalProbes={externalProbes}
             />
           </div>
 
@@ -303,6 +326,9 @@ export default function MissionControlDashboard() {
             mode={mode}
             qnxConnected={qnxConnected}
             saving={savingSnapshot}
+            cyclesPerSec={cyclesPerSec}
+            kernelBoostsDetected={kernelBoostsDetected}
+            diagnosis={diagnosis}
             onSaveSnapshot={handleSaveSnapshot}
             onClearBenchmarks={handleClearBenchmarks}
           />

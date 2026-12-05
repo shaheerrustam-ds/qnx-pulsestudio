@@ -306,8 +306,76 @@ This lets the daemon switch cleanly between `NORMAL`, `CHAOS`, `FIX`, and `RESET
 3. Open **http://localhost:3000** and walk through the full closed loop:
    - Observe **NORMAL** mode (~150 µs, `0` misses, **100/100 Determinism**) and click **Save NORMAL Snapshot**.
    - Click **Inject Priority Inversion (`CHAOS`)**: watch the oscilloscope spike past the red `2,500 µs` deadline line to **~20,000 µs** and click **Save CHAOS Snapshot**.
-   - Click **Diagnose with AI Co-Pilot**: inspect the live QNX root-cause analysis and unified `PTHREAD_PRIO_NONE` -> `PTHREAD_PRIO_INHERIT` diff.
-   - Click **Deploy Recommended QNX Fix (FIX + RESET)**: watch latency immediately drop below `1,400 µs`, Determinism recover to **100/100**, and the AI panel auto-verify to **HEALTHY** after 3 seconds. Click **Save FIX Snapshot** to record the Before vs. After reduction in SQLite.
+   - Click **Diagnose with AI Co-Pilot**: inspect the live `gemini-3.5-flash-lite` QNX root-cause analysis and unified `PTHREAD_PRIO_NONE` -> `PTHREAD_PRIO_INHERIT` diff.
+   - Click **Deploy Recommended QNX Fix (FIX + RESET)**: watch the backend settle for `1.0s` before resetting counters, latency immediately drop below `1,500 µs`, Determinism recover to **100/100**, the emerald **KERNEL BOOSTS VERIFIED (P10 -> P60)** badge count real Neutrino kernel boosts, and the AI panel auto-verify to **HEALTHY** after 3 seconds. Click **Save FIX Snapshot** and **Export Report** to download `qnx-pulsestudio-audit.md`.
+
+### Visual Verification Checkpoint (`FIX` Mode Active)
+![QNX PulseStudio FIX Mode with Verified Kernel Boosts and External /dev/pulse Probes](../docs/dashboard-fix.png)
+
+---
+
+## Step 7: Writing External ECU Telemetry to `/dev/pulse` via `pulse_sdk.h` & Headless CI/CD Gate
+
+Because `/dev/pulse` implements both `io_read` and `io_write` (`S_IFCHR | 0666`), QNX PulseStudio acts as a **universal real-time telemetry bus** for any independent QNX process—no sockets, no shared-memory boilerplate, and zero external dependencies.
+
+### A. Quick Shell Test (`io_write` -> `io_read`)
+Write a latency sample directly from the QNX shell using standard POSIX redirection:
+
+```powershell
+ssh qnx "echo 'radar_ecu 185.4' > /dev/pulse && cat /dev/pulse"
+```
+
+Look for `"external_probes":[{"name":"radar_ecu","last_us":185.40,...}]` in the JSON output and in the **External QNX Probes** panel of the dashboard.
+
+### B. Instrumenting Any C/C++ QNX Process with `pulse_sdk.h`
+Include the ~45-line header-only SDK [`qnx-target/include/pulse_sdk.h`](../qnx-target/include/pulse_sdk.h) in any separate QNX binary (see [`qnx-target/src/external_ecu_demo.c`](../qnx-target/src/external_ecu_demo.c)):
+
+```c
+#include <sys/neutrino.h>
+#include <sys/syspage.h>
+#include "pulse_sdk.h"
+
+uint64_t cps = SYSPAGE_ENTRY(qtime)->cycles_per_sec;
+uint64_t t0 = ClockCycles();
+/* ... run sensor fusion / LiDAR point-cloud pass ... */
+double latency_us = ((double)(ClockCycles() - t0) * 1e6) / (double)cps;
+
+/* Opens /dev/pulse once (O_WRONLY | O_NONBLOCK) and writes "lidar_perception_ecu <us>\n" */
+pulse_emit_latency_us("lidar_perception_ecu", latency_us);
+```
+
+Compile and run the standalone ECU process alongside `qnx_pulse_daemon`:
+
+```powershell
+cmd /c "call C:\Users\User\qnx800\qnxsdp-env.bat && cd /d C:\qnx-pulsestudio\qnx-target && make build/external_ecu_demo"
+scp qnx-target/build/external_ecu_demo qnx:/tmp/external_ecu_demo
+ssh qnx "chmod +x /tmp/external_ecu_demo && /tmp/external_ecu_demo"
+```
+
+### C. Automating Determinism Checks in CI/CD (`ci_gate.py`)
+Run the headless CI/CD Determinism Gate against live QNX `:9090` to verify `NORMAL -> CHAOS -> FIX` automatically in pipelines (exits `0` on PASS, `1` on FAIL):
+
+```powershell
+python host-backend/ci_gate.py --host 127.0.0.1 --port 9090 --max-p99 2500 --max-misses 0
+```
+
+**Expected output:**
+```text
+QNX PulseStudio — CI/CD Real-Time Determinism Gate
+Policy: P99 <= 2500.0 us | Deadline Misses <= 0
+-----------------------------------------------------------------------------------------
+Phase            | Mode   |   Avg (us) |   P99 (us) |   Max (us) | Misses | Boosts | Status
+-----------------------------------------------------------------------------------------
+1. Baseline      | NORMAL |     194.20 |     344.70 |     458.70 |      0 |      0 | PASS
+2. Fault Inject  | CHAOS  |    8191.90 |   22877.90 |   24120.40 |     65 |      0 | PASS
+3. Remediation   | FIX    |     673.10 |    1111.00 |    1390.20 |      0 |     71 | PASS
+-----------------------------------------------------------------------------------------
+P99 Reduction (CHAOS -> FIX): 95.1% (22877.9 us -> 1111.0 us) | Kernel Boosts Verified: 71
+GATE VERDICT: PASS (exit 0)
+```
+
+### Visual Verification Checkpoint (`ci_gate.py` PASS)
+![Headless ci_gate.py Verification Output Passing with 95.1% P99 Reduction and 0 Misses](../docs/ci-gate-pass.png)
 
 ---
 
@@ -321,3 +389,7 @@ This lets the daemon switch cleanly between `NORMAL`, `CHAOS`, `FIX`, and `RESET
 | **SSH fails with cipher/KEX or host key mismatch** | Fresh or rebuilt QEMU images regenerate host keys, or older OpenSSH/QNX configs negotiate different algorithms. | Clear stale entry (`ssh-keygen -R "[127.0.0.1]:2222"`), or connect with `ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p 2222 root@127.0.0.1`. |
 | **`CHAOS` mode shows no latency spikes** | Either (a) `PTHREAD_PRIO_NONE` was not explicitly set (QNX defaults to `PTHREAD_PRIO_INHERIT`), or (b) multi-vCPU QEMU placed Prio 30 and Prio 10 on separate cores. | Verify both `pthread_mutexattr_setprotocol(&mattr, PTHREAD_PRIO_NONE)` and `ThreadCtl(_NTO_TCTL_RUNMASK, (void *)(uintptr_t)0x1U)` are active in your RT threads. |
 | **Backend cannot reach `127.0.0.1:9090`** | QEMU was booted without `hostfwd=tcp::9090-:9090`, or `qnx_pulse_daemon` isn't running. | Either add `hostfwd=tcp::9090-:9090` to QEMU or start the daemon via SSH tunnel: `ssh -L 9090:127.0.0.1:9090 qnx "/tmp/qnx_pulse_daemon"`. |
+
+---
+
+*QNX and QNX Neutrino are trademarks of BlackBerry Limited. QNX PulseStudio is an independent open-source hackathon project and is not affiliated with or endorsed by BlackBerry or QNX.*
