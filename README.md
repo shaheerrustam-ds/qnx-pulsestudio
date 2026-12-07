@@ -1,11 +1,10 @@
 # QNX PulseStudio
 
-[![QNX SDP 8.0](https://img.shields.io/badge/QNX%20SDP-8.0-00A8E8?style=flat-square)](https://www.qnx.com/)
-[![Target](https://img.shields.io/badge/Target-QEMU%20x86__64-10B981?style=flat-square)](#step-by-step-build--run-guide)
-[![Backend](https://img.shields.io/badge/Backend-FastAPI%20%2B%20Gemini%203.5%20Flash%20Lite-6366F1?style=flat-square)](#api--websocket-reference)
-[![Frontend](https://img.shields.io/badge/Frontend-Next.js%2015%20%2B%20Tailwind-0F172A?style=flat-square)](#step-by-step-build--run-guide)
-[![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square)](LICENSE)
-
+![QNX SDP 8.0](https://img.shields.io/badge/QNX_SDP-8.0-00A4EF?style=flat-square)
+![Target](https://img.shields.io/badge/Target-QNX_Neutrino_x86__64-0EA5E9?style=flat-square)
+![Backend](https://img.shields.io/badge/Backend-FastAPI_%2B_Gemini_3.5_Flash_Lite-10B981?style=flat-square)
+![Frontend](https://img.shields.io/badge/Frontend-Next.js_15-111827?style=flat-square)
+![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square)
 **Real-Time Microkernel IPC Profiler, Chaos Engineering Studio, and AI Root-Cause Co-Pilot for QNX SDP 8.0.**
 
 Safety-critical automotive ADAS and robotics systems rely on deterministic microsecond deadlines, yet a single misconfigured mutex (`PTHREAD_PRIO_NONE`) can trigger unbounded **Priority Inversion**—silently starving a high-priority braking control loop behind medium-priority background compute. **QNX PulseStudio** runs a native QNX SDP 8.0 target daemon (`qnx_pulse_daemon`) that profiles real `MsgSend`/`MsgReply` IPC latency with hardware `ClockCycles()`, exposes live kernel thread snapshots via both a custom `/dev/pulse` Resource Manager and `/proc/<pid>/as`, streams 5 Hz telemetry to a FastAPI + SQLite + Gemini 3.5 Flash Lite (`gemini-3.5-flash-lite`) backend, and renders an aerospace-grade Next.js 15 mission-control cockpit where engineers can inject Priority Inversion live, diagnose the exact kernel root cause, and deploy `PTHREAD_PRIO_INHERIT` remediation in one click.
