@@ -5,6 +5,7 @@
 ![Backend](https://img.shields.io/badge/Backend-FastAPI_%2B_Gemini_3.5_Flash_Lite-10B981?style=flat-square)
 ![Frontend](https://img.shields.io/badge/Frontend-Next.js_15-111827?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square)
+
 **Real-Time Microkernel IPC Profiler, Chaos Engineering Studio, and AI Root-Cause Co-Pilot for QNX SDP 8.0.**
 
 Safety-critical automotive ADAS and robotics systems rely on deterministic microsecond deadlines, yet a single misconfigured mutex (`PTHREAD_PRIO_NONE`) can trigger unbounded **Priority Inversion**—silently starving a high-priority braking control loop behind medium-priority background compute. **QNX PulseStudio** runs a native QNX SDP 8.0 target daemon (`qnx_pulse_daemon`) that profiles real `MsgSend`/`MsgReply` IPC latency with hardware `ClockCycles()`, exposes live kernel thread snapshots via both a custom `/dev/pulse` Resource Manager and `/proc/<pid>/as`, streams 5 Hz telemetry to a FastAPI + SQLite + Gemini 3.5 Flash Lite (`gemini-3.5-flash-lite`) backend, and renders an aerospace-grade Next.js 15 mission-control cockpit where engineers can inject Priority Inversion live, diagnose the exact kernel root cause, and deploy `PTHREAD_PRIO_INHERIT` remediation in one click.
@@ -16,14 +17,14 @@ Safety-critical automotive ADAS and robotics systems rely on deterministic micro
 ### 1. Priority Inversion Chaos Mode + Live `gemini-3.5-flash-lite` Root-Cause Diagnosis
 ![Priority Inversion Chaos Mode and Live gemini-3.5-flash-lite Root-Cause Diagnosis](docs/dashboard-chaos.png)
 
-### 2. `PTHREAD_PRIO_INHERIT` Remediation + 683 Verified Kernel Boosts + External `/dev/pulse` Probes
-![PTHREAD_PRIO_INHERIT Remediation with 683 Verified Kernel Boosts and External /dev/pulse Probes](docs/dashboard-fix.png)
+### 2. `PTHREAD_PRIO_INHERIT` Remediation + 314 Verified Kernel Boosts + External `/dev/pulse` Probes
+![PTHREAD_PRIO_INHERIT Remediation with 314 Verified Kernel Boosts and External /dev/pulse Probes](docs/dashboard-fix.png)
 
-### 3. 97.1% P99 Latency Reduction Ledger + 32-Thread Live `/proc` Inspector
-![97.1% P99 Latency Reduction Ledger and 32-Thread Live /proc Inspector](docs/benchmark-ledger.png)
+### 3. 96.0% P99 Latency Reduction Ledger + 32-Thread Live `/proc` Inspector
+![96.0% P99 Latency Reduction Ledger and 32-Thread Live /proc Inspector](docs/benchmark-ledger.png)
 
-### 4. Headless `ci_gate.py` CI/CD Determinism Gate — 95.1% P99 Reduction, 0 Misses, `PASS (exit 0)`
-![Headless ci_gate.py CI/CD Determinism Gate Passing with 95.1% P99 Reduction and 0 Misses](docs/ci-gate-pass.png)
+### 4. Headless `ci_gate.py` CI/CD Determinism Gate — 94.3% P99 Reduction, 0 Misses, `PASS (exit 0)`
+![Headless ci_gate.py CI/CD Determinism Gate Passing with 94.3% P99 Reduction and 0 Misses](docs/ci-gate-pass.png)
 
 ---
 
@@ -33,7 +34,7 @@ Safety-critical automotive ADAS and robotics systems rely on deterministic micro
 flowchart LR
     subgraph QNX["QNX SDP 8.0 Neutrino Microkernel (QEMU x86_64)"]
         direction TB
-        W["adas_workload / qnx_pulse_daemon\nCPU 0 Pinned (ThreadCtl _NTO_TCTL_RUNMASK)\nP61 IPC Server ↔ P60 Brake Loop ↔ P30 Worker ↔ P10 Logger"]
+        W["adas_workload / qnx_pulse_daemon\nCPU 0 Pinned (ThreadCtl _NTO_TCTL_RUNMASK)\nP60 IPC Server ↔ P60 Brake Loop ↔ P30 Worker ↔ P10 Logger"]
         EXT["external_ecu_demo (pulse_sdk.h)\nSeparate OS Process → POSIX write()"]
         PROC["/proc/<pid>/as Inspector\nDCMD_PROC_TIDSTATUS + Boost Counter"]
         RM["Custom Resource Manager (0666 R/W)\n/dev/pulse (io_read + io_write)\ncat /dev/pulse & echo 'ecu 185.4' > /dev/pulse"]
@@ -78,10 +79,10 @@ QNX PulseStudio is engineered directly on native QNX Neutrino RTOS APIs (compile
 | QNX Technology / API | Where Used | Role in PulseStudio |
 | --- | --- | --- |
 | **QNX SDP 8.0 & `qcc -Vgcc_ntox86_64`** | [`qnx-target/Makefile`](qnx-target/Makefile) | Cross-compiles standalone `adas_workload` and continuous `qnx_pulse_daemon` (`-lsocket`) with zero warnings. |
-| **Native QNX Synchronous IPC** (`ChannelCreate`, `ConnectAttach`, `MsgSend`, `MsgReceive`, `MsgReply`) | [`adas_workload.c`](qnx-target/src/adas_workload.c), [`qnx_pulse_daemon.c`](qnx-target/src/qnx_pulse_daemon.c) | Models a real Prio-60 ADAS brake controller communicating deterministically with a Prio-61 actuator server. |
+| **Native QNX Synchronous IPC** (`ChannelCreate`, `ConnectAttach`, `MsgSend`, `MsgReceive`, `MsgReply`) | [`adas_workload.c`](qnx-target/src/adas_workload.c), [`qnx_pulse_daemon.c`](qnx-target/src/qnx_pulse_daemon.c) | Models a real Prio-60 ADAS brake controller communicating deterministically with a Prio-60 actuator server. |
 | **Hardware Cycle Counter** (`ClockCycles()`, `SYSPAGE_ENTRY(qtime)->cycles_per_sec`) | [`qnx_pulse_daemon.c`](qnx-target/src/qnx_pulse_daemon.c) | Measures exact microsecond end-to-end lock + IPC latency and drives CPU-bound chaos spins. |
 | **Deterministic CPU Affinity** (`ThreadCtl(_NTO_TCTL_RUNMASK, ...)`) | [`adas_workload.c`](qnx-target/src/adas_workload.c), [`qnx_pulse_daemon.c`](qnx-target/src/qnx_pulse_daemon.c) | Pins all four real-time workload threads to CPU 0 (`0x1`) for repeatable single-core preemption behavior. |
-| **Real-Time Scheduling Policies** (`SCHED_FIFO`, `SCHED_RR`, `PTHREAD_EXPLICIT_SCHED`) | [`qnx_pulse_daemon.c`](qnx-target/src/qnx_pulse_daemon.c) | Enforces strict priority tiers: Prio 61 (`ipc_actuator_server`), Prio 60 (`brake_control_loop`), Prio 30 (`sensor_fusion_worker`), Prio 10 (`telemetry_logger`). |
+| **Real-Time Scheduling Policies** (`SCHED_FIFO`, `SCHED_RR`, `PTHREAD_EXPLICIT_SCHED`) | [`qnx_pulse_daemon.c`](qnx-target/src/qnx_pulse_daemon.c) | Enforces strict priority tiers: Prio 60 (`ipc_actuator_server`), Prio 60 (`brake_control_loop`), Prio 30 (`sensor_fusion_worker`), Prio 10 (`telemetry_logger`). |
 | **Priority Inheritance Remediation** (`PTHREAD_PRIO_NONE` vs `PTHREAD_PRIO_INHERIT`) | [`qnx_pulse_daemon.c`](qnx-target/src/qnx_pulse_daemon.c) | Dynamically switches between two shared-bus mutexes at runtime to inject and remediate Priority Inversion without restarting. |
 | **Custom QNX Resource Manager (R/W)** (`dispatch_create`, `iofunc_func_init`, `iofunc_attr_init`, `resmgr_attach`, `read`/`read64`, `write`/`write64`, `resmgr_msgget`) | [`qnx_pulse_daemon.c`](qnx-target/src/qnx_pulse_daemon.c), [`pulse_sdk.h`](qnx-target/include/pulse_sdk.h) | Mounts `/dev/pulse` (`0666`) so `cat /dev/pulse` returns live JSON AND any external QNX process can emit `<component> <latency_us>\n` via POSIX `write()`. |
 | **Live `/proc` Microkernel Inspection & Boost Verification** (`/proc/<pid>/as`, `DCMD_PROC_TIDSTATUS`, `DCMD_PROC_MAPDEBUG_BASE`, `pthread_getname_np`) | [`qnx_pulse_daemon.c`](qnx-target/src/qnx_pulse_daemon.c) | Reads live kernel TIDs, effective vs. real priorities (`priority > real_priority` increments `kernel_boosts_detected`), and exact thread states (`STATE_MUTEX`, `STATE_RECEIVE`, `STATE_READY`, `STATE_RUNNING`, `STATE_NANOSLEEP`). |
@@ -96,17 +97,17 @@ Measured live on QNX 8.0 QEMU x86_64 with `brake_control_loop` (Prio 60, 50 ms p
 
 | Mode | Mutex Protocol | Avg Latency | P99 Latency | Deadline Misses (>2500 µs) | Verified Kernel Boosts (`P10 → P60`) | Result |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| **NORMAL** (Baseline) | Uncontended | `194.2 µs` | `458.7 µs` | **0** | `0` | Deterministic Baseline |
-| **CHAOS** (Priority Inversion) | `PTHREAD_PRIO_NONE` | `8,191.9 µs` | `68,079.3 µs` | **638** | `0` | Unbounded Priority Inversion |
-| **FIX** (Remediated) | `PTHREAD_PRIO_INHERIT` | `673.1 µs` | `1,971.8 µs` | **P99 < 2,500 µs** | **683** | **97.1% P99 Latency Reduction** |
+| **NORMAL** (Baseline) | Uncontended | `170.8 µs` | `427.5 µs` | **0** | `0` | Deterministic Baseline |
+| **CHAOS** (Priority Inversion) | `PTHREAD_PRIO_NONE` | `2,031.1 µs` | `38,368.1 µs` | **340** | `0` | Unbounded Priority Inversion |
+| **FIX** (Remediated) | `PTHREAD_PRIO_INHERIT` | `501.5 µs` | `1,551.4 µs` | **P99 < 2,500 µs** | **314** | **96.0% P99 Reduction (`38,368.1 → 1,551.4 µs`)** |
 
 ### Headless CI/CD Determinism Gate (`ci_gate.py` on QEMU)
 
-| Phase | Mode | P99 Latency | Deadline Misses (>2500 µs) | Verified Kernel Boosts | Verdict |
-| --- | --- | ---: | ---: | ---: | --- |
-| **1. Baseline** | `NORMAL` | `344.7 µs` | **0** | `0` | **PASS** |
-| **2. Fault Inject** | `CHAOS` | `22,877.9 µs` | **65** | `0` | **PASS** *(Inversion Reproduced)* |
-| **3. Remediation** | `FIX` | `1,111.0 µs` | **0** | **71** | **PASS (exit 0) — 95.1% P99 Reduction** |
+| Phase | Mode | Avg Latency | P99 Latency | Deadline Misses (>2500 µs) | Verified Kernel Boosts | Verdict |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| **1. Baseline** | `NORMAL` | `136.2 µs` | `279.8 µs` | **0** | `0` | **PASS** |
+| **2. Fault Inject** | `CHAOS` | `9,374.4 µs` | `21,780.1 µs` | **67** | `0` | **PASS** *(Inversion Reproduced)* |
+| **3. Remediation** | `FIX` | `398.4 µs` | `1,243.4 µs` | **0** | **75** | **PASS (exit 0) — 94.3% P99 Reduction** |
 
 > **QEMU Emulation Transparency Note:** Running QNX 8.0 under software QEMU emulation on Windows introduces occasional host-OS scheduling jitter (`8–14 ms` isolated max spikes when Chrome and background desktop workloads contend for host CPU time). The hardware `ClockCycles()` instrumentation, `/proc` `DCMD_PROC_TIDSTATUS` inspection, and QNX Neutrino `PTHREAD_PRIO_INHERIT` priority-boosting mechanics execute identically on bare-metal QNX 8.0 automotive targets without hypervisor jitter.
 

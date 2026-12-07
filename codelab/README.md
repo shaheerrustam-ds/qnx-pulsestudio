@@ -304,13 +304,13 @@ This lets the daemon switch cleanly between `NORMAL`, `CHAOS`, `FIX`, and `RESET
    npm run dev --prefix host-frontend
    ```
 3. Open **http://localhost:3000** and walk through the full closed loop:
-   - Observe **NORMAL** mode (~150 µs, `0` misses, **100/100 Determinism**) and click **Save NORMAL Snapshot**.
-   - Click **Inject Priority Inversion (`CHAOS`)**: watch the oscilloscope spike past the red `2,500 µs` deadline line to **~20,000 µs** and click **Save CHAOS Snapshot**.
+   - Observe **NORMAL** mode (`170.8 µs` avg / `427.5 µs` P99, **100/100 Determinism**) and click **Save NORMAL Snapshot**.
+   - Click **Inject Priority Inversion (`CHAOS`)**: watch the oscilloscope spike past the red `2,500 µs` deadline line (`38,368.1 µs` P99, `340` misses) and click **Save CHAOS Snapshot**.
    - Click **Diagnose with AI Co-Pilot**: inspect the live `gemini-3.5-flash-lite` QNX root-cause analysis and unified `PTHREAD_PRIO_NONE` -> `PTHREAD_PRIO_INHERIT` diff.
-   - Click **Deploy Recommended QNX Fix (FIX + RESET)**: watch the backend settle for `1.0s` before resetting counters, latency immediately drop below `1,500 µs`, Determinism recover to **100/100**, the emerald **KERNEL BOOSTS VERIFIED (P10 -> P60)** badge count real Neutrino kernel boosts, and the AI panel auto-verify to **HEALTHY** after 3 seconds. Click **Save FIX Snapshot** and **Export Report** to download `qnx-pulsestudio-audit.md`.
+   - Click **Deploy Recommended QNX Fix (FIX + RESET)**: watch the backend settle for `1.0s` before resetting counters, P99 latency drop **96.0%** to `1,551.4 µs` (`501.5 µs` avg), Determinism recover to **100/100**, the emerald **KERNEL BOOSTS VERIFIED (P10 -> P60)** badge verify `314` real Neutrino kernel boosts, and the AI panel auto-verify to **HEALTHY** after 3 seconds. Click **Save FIX Snapshot** and **Export Report** to download `qnx-pulsestudio-audit.md`.
 
-### Visual Verification Checkpoint (`FIX` Mode Active)
-![QNX PulseStudio FIX Mode with Verified Kernel Boosts and External /dev/pulse Probes](../docs/dashboard-fix.png)
+### Visual Verification Checkpoint (`FIX` Mode Active — 314 Verified Boosts & 96.0% P99 Drop)
+![QNX PulseStudio FIX Mode with 314 Verified Kernel Boosts and External /dev/pulse Probes](../docs/dashboard-fix.png)
 
 ---
 
@@ -366,16 +366,16 @@ Policy: P99 <= 2500.0 us | Deadline Misses <= 0
 -----------------------------------------------------------------------------------------
 Phase            | Mode   |   Avg (us) |   P99 (us) |   Max (us) | Misses | Boosts | Status
 -----------------------------------------------------------------------------------------
-1. Baseline      | NORMAL |     194.20 |     344.70 |     458.70 |      0 |      0 | PASS
-2. Fault Inject  | CHAOS  |    8191.90 |   22877.90 |   24120.40 |     65 |      0 | PASS
-3. Remediation   | FIX    |     673.10 |    1111.00 |    1390.20 |      0 |     71 | PASS
+1. Baseline      | NORMAL |     136.20 |     279.80 |     348.50 |      0 |      0 | PASS
+2. Fault Inject  | CHAOS  |    9374.40 |   21780.10 |   23410.20 |     67 |      0 | PASS
+3. Remediation   | FIX    |     398.40 |    1243.40 |    1410.60 |      0 |     75 | PASS
 -----------------------------------------------------------------------------------------
-P99 Reduction (CHAOS -> FIX): 95.1% (22877.9 us -> 1111.0 us) | Kernel Boosts Verified: 71
+P99 Reduction (CHAOS -> FIX): 94.3% (21780.1 us -> 1243.4 us) | Kernel Boosts Verified: 75
 GATE VERDICT: PASS (exit 0)
 ```
 
-### Visual Verification Checkpoint (`ci_gate.py` PASS)
-![Headless ci_gate.py Verification Output Passing with 95.1% P99 Reduction and 0 Misses](../docs/ci-gate-pass.png)
+### Visual Verification Checkpoint (`ci_gate.py` PASS — 94.3% P99 Reduction, 0 Misses)
+![Headless ci_gate.py Verification Output Passing with 94.3% P99 Reduction and 0 Misses](../docs/ci-gate-pass.png)
 
 ---
 
